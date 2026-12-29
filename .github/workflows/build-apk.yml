@@ -1,0 +1,65 @@
+name: Build APK
+on:
+  push:
+    branches: [ "main", "main", "master" ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Reassemble large files
+        if: hashFiles('.large_files_manifest.json') != ''
+        shell: python
+        run: |
+          import json, glob, os
+          with open('.large_files_manifest.json') as f:
+              _m = json.load(f)
+          for _it in _m:
+              _t = _it['path']
+              _ps = sorted(glob.glob(glob.escape(_t) + '.part*'))
+              if not _ps:
+                  continue
+              with open(_t, 'wb') as _o:
+                  for _p in _ps:
+                      with open(_p, 'rb') as _inp:
+                          _o.write(_inp.read())
+                      os.remove(_p)
+              print('Reassembled', _t)
+      - name: Pull LFS files
+        run: |
+          if [ -f .gitattributes ] && grep -q 'filter=lfs' .gitattributes; then
+            git lfs install || true
+            git lfs pull || true
+          fi
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+      - name: Ensure Gradle wrapper and permissions
+        run: |
+          if [ ! -f ./gradlew ]; then
+            gradle wrapper --gradle-version 8.7 || true
+          fi
+          if [ -f ./gradlew ]; then
+            sed -i 's/\r$//' ./gradlew
+            chmod +x ./gradlew
+          fi
+      - name: Build Debug APK
+        run: |
+          if [ -f ./gradlew ]; then
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
